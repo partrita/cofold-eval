@@ -2,13 +2,15 @@
 
 [![CI](https://github.com/partrita/cofold-eval/actions/workflows/ci.yml/badge.svg)](https://github.com/partrita/cofold-eval/actions/workflows/ci.yml)
 [![GitHub release](https://img.shields.io/github/v/release/partrita/cofold-eval?color=blue)](https://github.com/partrita/cofold-eval/releases)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
-[![dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen.svg)](pyproject.toml)
+[![Rust 1.80+](https://img.shields.io/badge/rust-1.80%2B-orange.svg?logo=rust&logoColor=white)](Cargo.toml)
+[![pure Rust](https://img.shields.io/badge/pure%20Rust-single%20binary-brightgreen.svg)](Cargo.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
 
 **Is model B really better than model A — or was it just luckier on the targets it scored?**
 
-`cofold-eval` takes two antibody–antigen co-folding benchmark tables (CSV / TSV / JSON / JSONL) and answers that question in under a second: it inner-joins on target ID, runs a **paired bootstrap** on the per-target DockQ differences, reports the effect size with a 95% CI and two-sided p-value, breaks the comparison down by format (Fab / VHH) or CDR-H3 length, and renders a staple-free **SVG report** — all with pure Python stdlib (no numpy, pandas or matplotlib).
+`cofold-eval` **v0.2.0 — a pure Rust rewrite (single static binary, zero crate dependencies)** — takes two antibody–antigen co-folding benchmark tables (CSV / TSV / JSON / JSONL) and answers that question in a fraction of a second: it inner-joins on target ID, runs a **paired bootstrap** on the per-target DockQ differences, reports the effect size with a 95% CI and two-sided p-value, breaks the comparison down by format (Fab / VHH) or CDR-H3 length, and renders a staple-free **SVG report** — with no numpy, pandas, matplotlib or any other runtime.
+
+<sub>The v0.1.0 Python implementation remains in git history at tag `v0.1.0`. The Rust bootstrap reproduces CPython 3.12's Mersenne Twister (`random.Random(seed)`) and Neumaier-compensated `sum()`, so resamples, CIs and p-values are bit-identical to the Python baseline on CPython 3.12.</sub>
 
 ![cofold-eval report](examples/report.svg)
 
@@ -24,19 +26,26 @@ Co-folding leaderboards usually compare **mean DockQ** on whatever targets each 
 
 ## Quick start
 
-No install needed — run straight from git with [`uvx`](https://docs.astral.sh/uv/):
+**Prebuilt static binary (Linux x86_64, musl — no libc, no Python):** download the
+`cofold-eval-x86_64-unknown-linux-musl` asset from the
+[v0.2.0 release](https://github.com/partrita/cofold-eval/releases/tag/v0.2.0), `chmod +x` it and run it:
 
 ```bash
-uvx --from git+https://github.com/partrita/cofold-eval \
-  cofold-eval compare examples/OFold-High.csv examples/OpenDDE-v2.csv \
+curl -LO https://github.com/partrita/cofold-eval/releases/download/v0.2.0/cofold-eval-x86_64-unknown-linux-musl
+chmod +x cofold-eval-x86_64-unknown-linux-musl
+mv cofold-eval-x86_64-unknown-linux-musl ~/.local/bin/cofold-eval
+cofold-eval compare examples/OFold-High.csv examples/OpenDDE-v2.csv \
   --group-by format --cdr-col cdr_h3_len --svg report.svg
 ```
 
-Or install it:
+**From source** (Rust 1.80+, no dependencies to download):
 
 ```bash
-pip install git+https://github.com/partrita/cofold-eval
-# PyPI release is planned — until then install from git (or clone + pip install -e .)
+git clone https://github.com/partrita/cofold-eval && cd cofold-eval
+cargo build --release            # target/release/cofold-eval
+# or a fully static musl build:
+rustup target add x86_64-unknown-linux-musl
+cargo build --release --target x86_64-unknown-linux-musl
 ```
 
 Expected input — one row per scored complex, any of CSV, TSV, JSON array or JSONL:
@@ -177,7 +186,7 @@ cofold-eval compare MODEL_A MODEL_B [options]
 ```json
 {
   "tool": "cofold-eval",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "models": {
     "a": { "label": "OFold-High", "path": "examples/OFold-High.csv", "id_col": "target_id", "score_col": "DockQ" },
     "b": { "label": "OpenDDE-v2", "path": "examples/OpenDDE-v2.csv", "id_col": "target_id", "score_col": "DockQ" }
@@ -210,32 +219,58 @@ cofold-eval compare MODEL_A MODEL_B [options]
 
 (Excerpt — the real file has every field and every group.)
 
+## Benchmarks (Python v0.1.0 → Rust v0.2.0)
+
+Same inputs and options run by the Python v0.1.0 baseline (from tag `v0.1.0`, CPython 3.12) and the static Rust v0.2.0
+binary, warm median of 3 runs. Markdown/SVG output is byte-identical (only the embedded version differs); JSON is
+structurally identical (only the last digits of `t_p_value` / `spearman_p` differ, ≤ 5e-13 relative).
+
+Dataset: the bundled examples (122 × 120 rows, 117 paired targets) and a deterministic synthetic pair
+(`scripts`-generated pattern, seed 20261230): 1,000 simulated targets with `format` and `cdr_h3_len`, 6 missing
+targets, 2 extra targets on B, 1 duplicate and 1 invalid score (993 paired targets), 6 bootstrap runs each
+(overall + 2 formats + 3 CDR-H3 bins).
+
+| Workload | Python v0.1.0 | Rust v0.2.0 | Speed-up |
+|---|---:|---:|---:|
+| `compare` examples (20,000 boot, Markdown, group + CDR) | 0.425 s | 0.105 s | **4.0×** |
+| `compare` examples (20,000 boot, `--json`, group + CDR) | 0.440 s | 0.108 s | **4.1×** |
+| `compare` 1,000 targets (20,000 boot, Markdown, group + CDR) | 3.124 s | 0.881 s | **3.5×** |
+| `compare` 1,000 targets (20,000 boot, `--json`, group + CDR) | 3.202 s | 0.843 s | **3.8×** |
+| `compare` 1,000 targets (5,000 boot, overall only, Markdown) | 0.290 s | 0.076 s | **3.8×** |
+
+The paired bootstrap — 120 million random draws and Neumaier-compensated sums for the 1,000-target run — is the
+dominant cost, so the speed-up comes almost entirely from the pure-Rust MT19937 bootstrap.
+
 ## Development
 
 ```bash
-git clone https://github.com/partrita/cofold-eval && cd cofold-eval
-python -m venv .venv && . .venv/bin/activate
-pip install -e ".[dev]"
-pytest                 # 50 tests: bootstrap reproducibility, CI coverage, missing targets, SVG, CLI exit codes
-ruff check .
-python scripts/make_examples.py   # regenerate the synthetic example CSVs
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test                      # 76 tests: 56 unit + 12 CLI + 3 examples + 5 SVG/report
+cargo build --release --target x86_64-unknown-linux-musl
+# regenerate the committed example reports (must stay byte-identical — tested in tests/examples.rs):
+cofold-eval compare examples/OFold-High.csv examples/OpenDDE-v2.csv \
+  --group-by format --cdr-col cdr_h3_len \
+  --svg examples/report.svg --json-out examples/report.json --markdown-out examples/report.md --quiet
 ```
 
-GitHub Actions CI is defined in [`ci/ci.yml`](ci/ci.yml) — copy it to `.github/workflows/ci.yml` to enable the workflow (and the CI badge at the top of this README).
+GitHub Actions CI is defined in [`ci/ci.yml`](ci/ci.yml) — copy it to `.github/workflows/ci.yml` to enable the workflow (and the CI badge at the top of this file).
 
 Layout:
 
 ```text
-src/cofold_eval/
-  cli.py       argparse CLI (compare subcommand, exit codes)
-  data.py      CSV/TSV/JSON/JSONL loading, delimiter sniffing, column resolution
-  analysis.py  inner join, per-target pairing, summaries, stratified breakdowns
-  stats.py     pure-stdlib mean/median/SD, percentiles, Student-t CDF, paired bootstrap, Spearman
-  report.py    Markdown report + verdict formatting
-  svg.py       dependency-free SVG report (cards, forest plot, bars, table)
+src/
+  cli.rs       CLI (compare subcommand, argparse-compatible help/errors, exit codes)
+  data.rs      CSV/TSV/JSON/JSONL loading, csv.Sniffer delimiter port, column resolution
+  analysis.rs  inner join, per-target pairing, summaries, stratified breakdowns
+  stats.rs     exact fsum/Neumaier sums, percentiles, Student-t (in-crate lgamma), paired bootstrap, CPython-compatible MT19937, Spearman
+  report.rs    Markdown report + verdict formatting
+  svg.rs       dependency-free SVG report (cards, forest plot, bars, table)
+  json.rs      Python-compatible JSON parser/serializer (insertion order, float repr)
+  pyutil.rs    Python-compat helpers (strip, round, :g formatting, splitlines, casefold)
 examples/      synthetic benchmark tables + generated report.svg / report.md / report.json
 scripts/       make_examples.py (deterministic sample data generator)
-tests/         pytest suite (no external dependencies)
+tests/         Rust integration tests (CLI, SVG/report, committed examples)
 ```
 
 ## Method notes & limitations
@@ -246,11 +281,13 @@ tests/         pytest suite (no external dependencies)
 - Groups with `n = 1` show a point estimate only (CI and p are `n/a`).
 - Only the paired (shared) targets enter the summary; targets present in one table only are listed for transparency but never scored.
 - Score parsing rejects `nan`, `inf` and non-numeric cells; those rows are counted under *Invalid scores* and listed in JSON.
-- `--seed` makes results reproducible for a given Python version (`random.Random.choices`).
+- `--seed` makes results reproducible. The Rust v0.2.0 replicates CPython 3.12's `random.Random` (MT19937, `floor(random() * n)` resampling) and Neumaier-compensated `sum()`, so bootstrap means, CIs, p-values and `boot_se` are bit-identical to the Python v0.1.0 baseline on CPython 3.12 (Python 3.10/3.11's naive `sum()` could differ in the last ulp).
+- Paired-t and Spearman p-values come from the exact Student-t distribution via the regularized incomplete beta continued fraction. Rust's standard library has no `lgamma`, so it is implemented in-crate (Lanczos, g = 7); those two p-value fields agree with Python's `math.lgamma` path to ~1e-13 relative (identical after report rounding; JSON floats may differ in the last two digits).
+- Long options must be spelled out in full (`--json`, not `--jso`): the v0.1.0 argparse CLI accepted unambiguous prefixes; the Rust CLI does not.
 
 ## Roadmap
 
-- [ ] Publish to PyPI (`pip install cofold-eval`)
+- [x] Single static binary releases (v0.2.0, pure Rust)
 - [ ] More than two models + Holm/Benjamini–Hochberg adjustment
 - [ ] Optional DockQ-v2 / interface-contact score columns and custom thresholds
 - [ ] `--fail-on-regression` CI gate and a `cofold-eval diff` per-target CSV export

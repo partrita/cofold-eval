@@ -1,0 +1,41 @@
+[package]
+name = "cofold-eval"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.80"
+description = "Paired statistical validation for antibody-antigen co-folding benchmarks: bootstrap CIs, p-values and SVG reports from a CSV — pure Rust single static binary."
+readme = "README.md"
+license = "MIT"
+authors = ["Taeyoon Kim <partrita@users.noreply.github.com>"]
+repository = "https://github.com/partrita/cofold-eval"
+keywords = [
+    "antibody",
+    "antigen",
+    "cofolding",
+    "dockq",
+    "benchmark",
+    "bootstrap",
+    "statistics",
+    "bioinformatics",
+    "cli",
+    "static-binary",
+]
+categories = ["command-line-utilities", "science"]
+
+[lib]
+name = "cofold_eval"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cofold-eval"
+path = "src/main.rs"
+
+[dependencies]
+# Intentionally empty: pure Rust, no C compiler, no proc-macro crates — links statically with musl.
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

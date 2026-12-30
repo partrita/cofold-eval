@@ -1,4 +1,4 @@
-# GitHub Actions CI workflow.
+# GitHub Actions CI workflow (Rust, v0.2.0).
 # Kept under ci/ because the Pickle GitHub App has no 'workflows' write permission.
 # Copy this file to .github/workflows/ci.yml (GitHub web UI or a token with workflow scope) to enable it.
 name: CI
@@ -15,37 +15,62 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v7
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          python-version: ${{ matrix.python-version }}
-          cache: pip
+          components: rustfmt, clippy
 
-      - name: Install
-        run: python -m pip install -e ".[dev]"
+      - uses: Swatinem/rust-cache@v2
 
-      - name: Lint
-        run: ruff check .
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
 
       - name: Test
-        run: pytest
+        run: cargo test --locked
 
-  build:
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Smoke-test the CLI exit codes
+        run: |
+          BIN=target/release/cofold-eval
+          $BIN --version
+          $BIN compare examples/OFold-High.csv examples/OpenDDE-v2.csv --n-boot 500 --json \
+            | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['tool'] == 'cofold-eval'; assert d['targets']['paired'] == 117"
+          $BIN compare examples/OFold-High.csv examples/OpenDDE-v2.csv --n-boot 200 --group-by format --cdr-col cdr_h3_len --svg /tmp/ci-report.svg --quiet
+          test -s /tmp/ci-report.svg
+          $BIN compare examples/OFold-High.csv examples/OpenDDE-v2.csv --n-boot 0 && exit 1 || [ $? -eq 2 ]
+          $BIN compare examples/does-not-exist.csv examples/OpenDDE-v2.csv && exit 1 || [ $? -eq 2 ]
+          $BIN compare examples/OFold-High.csv examples/OpenDDE-v2.csv --cdr-bins abc && exit 1 || [ $? -eq 2 ]
+
+  build-static:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          python-version: "3.12"
-      - run: python -m pip install build
-      - run: python -m build
+          targets: x86_64-unknown-linux-musl
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build static musl binary
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl
+
+      - name: Smoke-test the static binary
+        run: |
+          BIN=target/x86_64-unknown-linux-musl/release/cofold-eval
+          $BIN --version
+          $BIN compare examples/OFold-High.csv examples/OpenDDE-v2.csv --n-boot 100 --json \
+            | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['targets']['paired'] == 117"
+          file $BIN
+
       - uses: actions/upload-artifact@v7
         with:
-          name: dist
-          path: dist/
+          name: cofold-eval-x86_64-unknown-linux-musl
+          path: target/x86_64-unknown-linux-musl/release/cofold-eval
